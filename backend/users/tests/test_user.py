@@ -71,6 +71,32 @@ class TestUserViewSet(APITestCase):
             response.data["non_field_errors"][0], "Invalid email or password"
         )
 
+    def test_create_user_with_invalid_email_returns_422(self):
+        # Arrange
+        data = self.data.copy()
+        data["email"] = "not-an-email"
+
+        # Act
+        response = self.client.post(self.url, {"user": data})
+
+        # Assert
+        self.assertEqual(
+            response.status_code, status.HTTP_422_UNPROCESSABLE_ENTITY
+        )
+
+    def test_create_user_failing_other_validation_returns_422(self):
+        # Arrange
+        data = self.data.copy()
+        del data["password"]
+
+        # Act
+        response = self.client.post(self.url, {"user": data})
+
+        # Assert
+        self.assertEqual(
+            response.status_code, status.HTTP_422_UNPROCESSABLE_ENTITY
+        )
+
 
 class TestUserView(TestMixin, APITestCase):
     url = reverse("user")
