@@ -1,8 +1,8 @@
 # ============================================================================
 # QuikPilot — GENERATED FILE. Do not edit by hand.
 #
-# The "Run QuikPilot" step below runs a small, version-pinned tool we publish
-# publicly: https://www.npmjs.com/package/@quikit/quikpilot-runner — read its
+# The "Run QuikPilot" step below installs, into a folder of its own outside
+# this repository, and runs a small, version-pinned tool we publish publicly: https://www.npmjs.com/package/@quikit/quikpilot-runner — read its
 # source any time. It fetches this run's work packet, runs your setup/lint/test
 # commands, reports results to QuikTest, enforces the denied-path guardrail,
 # commits, pushes, and reports back to QuikTrack. The version is pinned exactly
@@ -12,7 +12,7 @@
 # This file lives in YOUR repository, so QuikIT cannot update it. Any change
 # arrives as a new pull request.
 #
-# templateVersion: 9
+# templateVersion: 10
 # toolchains: node@24,python@3.12
 # project: cmwzadmm500cu2nh2mq5sx435
 # ============================================================================
@@ -123,7 +123,9 @@ jobs:
           restore-keys: quikpilot-deps-${{ runner.os }}-
 
       - name: Run QuikPilot
-        run: npx --yes @quikit/quikpilot-runner@9.3.0-rc.119
+        run: |
+          npm install --prefix "$RUNNER_TEMP/quikpilot-runner" --no-save --no-audit --no-fund @quikit/quikpilot-runner@10.0.0-rc.124
+          "$RUNNER_TEMP/quikpilot-runner/node_modules/.bin/quikpilot-runner"
 
       - name: Save downloaded packages
         if: always() && steps.deps-cache.outputs.cache-hit != 'true'
