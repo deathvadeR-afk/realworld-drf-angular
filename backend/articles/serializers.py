@@ -48,6 +48,9 @@ class ArticleSerializer(serializers.ModelSerializer):
         ]
 
     def validate(self, attrs):
+        # On update the title may be omitted; the slug check only applies when it is sent
+        if "title" not in attrs:
+            return attrs
         queryset = (
             Article.objects.exclude(pk=self.instance.pk)
             if self.instance
