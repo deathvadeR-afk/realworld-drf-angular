@@ -150,6 +150,129 @@ class TestArticleViewSet(TestMixin, APITestCase):
         self.article.refresh_from_db()
         self.assertEqual(self.article.title, new_data["title"])
 
+    def test_update_article_body_only_keeps_title_and_slug(self):
+        # Arrange
+        article = Article.objects.create(
+            title="Original Title",
+            description="Original Description",
+            body="Old body",
+            author=self.celeb_user,
+        )
+        url = reverse_lazy(
+            "articles-detail", kwargs={"slug": article.slug}
+        )
+        self.client.force_authenticate(user=self.celeb_user)
+
+        # Act
+        response = self.client.patch(url, {"article": {"body": "New body"}})
+
+        # Assert
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        article.refresh_from_db()
+        self.assertEqual(article.body, "New body")
+        self.assertEqual(article.title, "Original Title")
+        self.assertEqual(article.slug, "original-title")
+
+    def test_update_article_tag_list_only_keeps_title_and_slug(self):
+        # Arrange
+        article = Article.objects.create(
+            title="Original Title",
+            description="Original Description",
+            body="Old body",
+            author=self.celeb_user,
+        )
+        url = reverse_lazy(
+            "articles-detail", kwargs={"slug": article.slug}
+        )
+        self.client.force_authenticate(user=self.celeb_user)
+
+        # Act
+        response = self.client.patch(
+            url, {"article": {"tagList": ["a"]}}
+        )
+
+        # Assert
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        article.refresh_from_db()
+        tag_list = list(
+            article.tag_list.all().values_list("name", flat=True)
+        )
+        self.assertEqual(tag_list, ["a"])
+        self.assertEqual(article.title, "Original Title")
+        self.assertEqual(article.slug, "original-title")
+
+    def test_update_article_title_slug_taken_by_other_article(self):
+        # Arrange
+        article = Article.objects.create(
+            title="Original Title",
+            description="Original Description",
+            body="Old body",
+            author=self.celeb_user,
+        )
+        Article.objects.create(
+            title="Taken Title",
+            description="Taken Description",
+            body="Taken body",
+            author=self.user,
+        )
+        url = reverse_lazy(
+            "articles-detail", kwargs={"slug": article.slug}
+        )
+        self.client.force_authenticate(user=self.celeb_user)
+
+        # Act
+        response = self.client.patch(
+            url, {"article": {"title": "taken title"}}
+        )
+
+        # Assert
+        self.assertEqual(
+            response.status_code, status.HTTP_422_UNPROCESSABLE_ENTITY
+        )
+        self.assertEqual(
+            response.data["slug"][0],
+            "article with this slug already exists.",
+        )
+
+    def test_update_article_with_own_current_title(self):
+        # Arrange
+        article = Article.objects.create(
+            title="Original Title",
+            description="Original Description",
+            body="Old body",
+            author=self.celeb_user,
+        )
+        url = reverse_lazy(
+            "articles-detail", kwargs={"slug": article.slug}
+        )
+        self.client.force_authenticate(user=self.celeb_user)
+
+        # Act
+        response = self.client.patch(
+            url, {"article": {"title": "Original Title"}}
+        )
+
+        # Assert
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        article.refresh_from_db()
+        self.assertEqual(article.title, "Original Title")
+
+    def test_create_article_without_title(self):
+        # Arrange
+        data = {"body": "A body", "description": "A description"}
+        self.client.force_authenticate(user=self.celeb_user)
+
+        # Act
+        response = self.client.post(self.url, {"article": data})
+
+        # Assert
+        self.assertEqual(
+            response.status_code, status.HTTP_422_UNPROCESSABLE_ENTITY
+        )
+        self.assertEqual(
+            response.data["title"][0], "This field is required."
+        )
+
     def test_update_article_not_owned(self):
         # Arrange
         url = reverse_lazy(
