@@ -1,11 +1,15 @@
 import json
+from datetime import timedelta
 
+from django.utils import timezone
 from mixer.backend.django import mixer
 from rest_framework import status
 from rest_framework.reverse import reverse_lazy
 from rest_framework.test import APITestCase
 
+from articles.filters import ArticleFilter
 from articles.models import Article, Tag
+from users.models import User
 from users.tests.mixins import TestMixin
 
 
@@ -311,3 +315,236 @@ class TestArticleViewSet(TestMixin, APITestCase):
         )
         self.assertEqual(response.data["favorited"], False)
         self.assertEqual(response.data["favoritesCount"], 0)
+
+
+class TestArticleSearch(APITestCase):
+    url = reverse_lazy("articles-list")
+
+    def setUp(self):
+        self.alice = User.objects.create_user(
+            username="alice", email="alice@gmail.com", password="password123"
+        )
+        self.bob = User.objects.create_user(
+            username="bob", email="bob@gmail.com", password="password123"
+        )
+        self.fun = Tag.objects.create(name="fun")
+        self.food = Tag.objects.create(name="food")
+
+    def make_article(
+        self, title, description, body, author, days_ago, tags=()
+    ):
+        article = Article.objects.create(
+            title=title, description=description, body=body, author=author
+        )
+        article.tag_list.add(*tags)
+        # created_at is set on save, so move it back to fix the order
+        Article.objects.filter(pk=article.pk).update(
+            created_at=timezone.now() - timedelta(days=days_ago)
+        )
+        return article
+
+    def make_base_articles(self):
+        # Oldest first
+        self.make_article(
+            "Gardening", "Roses", "A dragon guards the garden.", self.alice, 3
+        )
+        self.make_article(
+            "Cooking",
+            "A DRAGON fruit recipe",
+            "Mix and bake.",
+            self.bob,
+            2,
+            tags=[self.food],
+        )
+        self.make_article(
+            "How to train your dragon",
+            "Ever wonder how?",
+            "Patience is key.",
+            self.alice,
+            1,
+            tags=[self.fun],
+        )
+
+    def get_list(self, query):
+        response = self.client.get(self.url + query)
+        return json.loads(response.content)
+
+    def titles(self, data):
+        return [article["title"] for article in data["articles"]]
+
+    def test_returns_articles_matching_title_or_description(self):
+        # Arrange
+        self.make_base_articles()
+
+        # Act
+        data = self.get_list("?q=dragon")
+
+        # Assert
+        self.assertEqual(data["articlesCount"], 2)
+        self.assertCountEqual(
+            self.titles(data), ["How to train your dragon", "Cooking"]
+        )
+
+    def test_ignores_letter_case(self):
+        # Arrange
+        self.make_base_articles()
+
+        # Act
+        data = self.get_list("?q=ROSES")
+
+        # Assert
+        self.assertEqual(data["articlesCount"], 1)
+        self.assertEqual(self.titles(data), ["Gardening"])
+
+    def test_matches_part_of_a_word(self):
+        # Arrange
+        self.make_base_articles()
+
+        # Act
+        data = self.get_list("?q=drag")
+
+        # Assert
+        self.assertEqual(data["articlesCount"], 2)
+        self.assertCountEqual(
+            self.titles(data), ["How to train your dragon", "Cooking"]
+        )
+
+    def test_does_not_match_text_only_in_body(self):
+        # Arrange
+        self.make_article(
+            "Gardening", "Roses", "A dragon guards the garden.", self.alice, 3
+        )
+
+        # Act
+        data = self.get_list("?q=dragon")
+
+        # Assert
+        self.assertEqual(data["articles"], [])
+        self.assertEqual(data["articlesCount"], 0)
+
+    def test_ignores_leading_and_trailing_spaces(self):
+        # Arrange
+        self.make_base_articles()
+
+        # Act
+        data = self.get_list("?q=%20dragon%20")
+
+        # Assert
+        self.assertEqual(data["articlesCount"], 2)
+        self.assertCountEqual(
+            self.titles(data), ["How to train your dragon", "Cooking"]
+        )
+
+    def test_returns_normal_list_when_q_empty(self):
+        # Arrange
+        self.make_base_articles()
+
+        # Act
+        data = self.get_list("?q=")
+
+        # Assert
+        self.assertEqual(data["articlesCount"], 3)
+        self.assertCountEqual(
+            self.titles(data),
+            ["Gardening", "Cooking", "How to train your dragon"],
+        )
+
+    def test_returns_normal_list_when_q_only_spaces(self):
+        # Arrange
+        self.make_base_articles()
+
+        # Act
+        data = self.get_list("?q=%20")
+
+        # Assert
+        self.assertEqual(data["articlesCount"], 3)
+        self.assertCountEqual(
+            self.titles(data),
+            ["Gardening", "Cooking", "How to train your dragon"],
+        )
+
+    def test_combines_query_with_author_filter(self):
+        # Arrange
+        self.make_base_articles()
+
+        # Act
+        data = self.get_list("?q=dragon&author=alice")
+
+        # Assert
+        self.assertEqual(data["articlesCount"], 1)
+        self.assertEqual(self.titles(data), ["How to train your dragon"])
+
+    def test_combines_query_with_tag_filter(self):
+        # Arrange
+        self.make_base_articles()
+
+        # Act
+        data = self.get_list("?q=dragon&tag=fun")
+
+        # Assert
+        self.assertEqual(data["articlesCount"], 1)
+        self.assertEqual(self.titles(data), ["How to train your dragon"])
+
+    def test_pages_matching_articles_newest_first(self):
+        # Arrange
+        self.make_base_articles()
+
+        # Act
+        data = self.get_list("?q=dragon&limit=1&offset=1")
+
+        # Assert
+        self.assertEqual(data["articlesCount"], 2)
+        self.assertEqual(self.titles(data), ["Cooking"])
+
+    def test_reports_total_match_count_when_limited(self):
+        # Arrange
+        self.make_base_articles()
+
+        # Act
+        data = self.get_list("?q=dragon&limit=1")
+
+        # Assert
+        self.assertEqual(data["articlesCount"], 2)
+        self.assertEqual(self.titles(data), ["How to train your dragon"])
+
+    def test_lists_article_matching_title_and_description_once(self):
+        # Arrange
+        self.make_article(
+            "Dragon Tales", "Dragon facts", "Body text.", self.alice, 1
+        )
+
+        # Act
+        data = self.get_list("?q=dragon")
+
+        # Assert
+        self.assertEqual(data["articlesCount"], 1)
+        self.assertEqual(self.titles(data), ["Dragon Tales"])
+
+    def test_lists_matches_newest_first(self):
+        # Arrange
+        self.make_base_articles()
+
+        # Act
+        data = self.get_list("?q=dragon")
+
+        # Assert
+        self.assertEqual(data["articlesCount"], 2)
+        self.assertEqual(
+            self.titles(data), ["How to train your dragon", "Cooking"]
+        )
+
+    def test_returns_empty_list_when_nothing_matches(self):
+        # Arrange
+        self.make_base_articles()
+
+        # Act
+        data = self.get_list("?q=xyz")
+
+        # Assert
+        self.assertEqual(data["articles"], [])
+        self.assertEqual(data["articlesCount"], 0)
+
+    def test_declares_q_filter_on_article_filter(self):
+        # Act and Assert
+        self.assertIn("q", ArticleFilter.base_filters)
+        self.assertIn("q", ArticleFilter.Meta.fields)
